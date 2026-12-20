@@ -12,17 +12,34 @@ export async function getCharacter(context: BrowserContext, characterId: string)
     throw new Error("Not logged in. Please run ddb_login first.");
   }
 
-  // Use the page context to make an authenticated fetch (cookies are shared)
+  // The character service does not accept the site's cookies on their own: it
+  // wants a short-lived "cobalt" bearer token, which the auth service issues to
+  // a signed-in browser. Fetch that token first, then call the API with it.
+  // Both calls run in the page so they carry the session cookies.
   const result = await page.evaluate(async (id: string) => {
+    const tokenResp = await fetch("https://auth-service.dndbeyond.com/v1/cobalt-token", {
+      method: "POST",
+      credentials: "include",
+    });
+    const token: string | null = tokenResp.ok ? (await tokenResp.json())?.token ?? null : null;
+    if (!token) {
+      throw new Error("Could not get an auth token from D&D Beyond. The session may have expired: run ddb_login again.");
+    }
+
     const url = `https://character-service.dndbeyond.com/character/v5/character/${id}`;
     const resp = await fetch(url, {
       credentials: "include",
       headers: {
         Accept: "application/json",
+        Authorization: `Bearer ${token}`,
       },
     });
     if (!resp.ok) {
-      throw new Error(`API returned ${resp.status}: ${resp.statusText}`);
+      const hint =
+        resp.status === 403 || resp.status === 404
+          ? " (the character may be private, or not in a campaign you share with its owner)"
+          : "";
+      throw new Error(`API returned ${resp.status}: ${resp.statusText}${hint}`);
     }
     return resp.json();
   }, characterId);
