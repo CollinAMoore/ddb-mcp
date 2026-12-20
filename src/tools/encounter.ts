@@ -6,8 +6,14 @@ import { ddbFetch, unwrap } from "../api.js";
  * The Encounter Builder stores encounters in encounter-service. These shapes
  * match what the builder itself sends (captured from its Save request):
  *
- * - monsters: one entry per creature, each with quantity 1 and its own
- *   uniqueId. Monster names are left blank; the builder looks them up by id.
+ * - monsters: one entry per creature, each with quantity 1, its own
+ *   uniqueId, its name, its average hit points, and a groupId that names an
+ *   entry in groups. The encounter's view page (/encounters/{id}) fails with
+ *   "An error occurred" when entries lack a group, so every entry gets one.
+ * - Text fields (description, flavorText, rewards, map, room) are strings,
+ *   never null, as the builder sends them.
+ * - difficulty is the builder's 2014-rules rating (1 Easy to 4 Deadly, null
+ *   below Easy), which the My Encounters list shows.
  * - players: the campaign's characters as returned by
  *   /api/campaign/active-characters/{campaignId}, with type
  *   CHARACTER_TYPE_DDB, count 1 and zeroed hit points. A character with
@@ -68,6 +74,7 @@ interface MonsterHit {
   /** False when the account does not own the monster's source, so its stat block is locked. */
   accessible: boolean;
   url?: string;
+  averageHitPoints?: number;
 }
 
 async function toHits(context: BrowserContext, body: unknown): Promise<MonsterHit[]> {
@@ -84,6 +91,7 @@ async function toHits(context: BrowserContext, body: unknown): Promise<MonsterHi
       legacy: (m.isLegacy as boolean | undefined) ?? undefined,
       accessible: access[String(m.id)] !== 4,
       url: m.url as string | undefined,
+      averageHitPoints: m.averageHitPoints as number | undefined,
     };
   });
 }
@@ -133,14 +141,14 @@ async function resolveMonsters(context: BrowserContext, refs: MonsterRef[]): Pro
   return resolved;
 }
 
-/** One builder-style entry per creature. */
+/** One builder-style entry per creature. Group, name and hit points are filled in by finishMonsters. */
 function monsterEntries(id: number, count: number): Json[] {
   return Array.from({ length: count }, () => ({
     groupId: null,
     id,
     uniqueId: randomUUID(),
     name: "",
-    order: 0,
+    order: 1,
     quantity: 1,
     notes: null,
     index: null,
@@ -149,6 +157,97 @@ function monsterEntries(id: number, count: number): Json[] {
     maximumHitPoints: 0,
     initiative: 0,
   }));
+}
+
+/**
+ * Bring every monster entry up to what the builder saves: a group (creating
+ * one if the encounter has none), the monster's name, and its average hit
+ * points as current and maximum HP. Entries that already have these, such as
+ * monsters hurt in a running combat, are left as they are.
+ */
+async function finishMonsters(context: BrowserContext, e: Json): Promise<void> {
+  const monsters = (e.monsters as Json[]) ?? [];
+  let groups = Array.isArray(e.groups) ? (e.groups as Json[]) : [];
+  if (!groups.length) {
+    groups = [{ id: randomUUID(), order: 1, name: "" }];
+  }
+  e.groups = groups;
+  const groupIds = new Set(groups.map((g) => g.id));
+  const defaultGroup = groups[0].id;
+  const info = await monstersById(context, monsters.map((m) => m.id as number));
+  for (const m of monsters) {
+    if (!m.groupId || !groupIds.has(m.groupId)) m.groupId = defaultGroup;
+    const hit = info.get(m.id as number);
+    if (!m.name && hit?.name) m.name = hit.name;
+    if (!m.maximumHitPoints && hit?.averageHitPoints) {
+      m.maximumHitPoints = hit.averageHitPoints;
+      m.currentHitPoints = hit.averageHitPoints;
+    }
+    if (!m.order) m.order = 1;
+  }
+}
+
+/** The text fields the builder always sends as strings. */
+function fillTextFields(e: Json): void {
+  for (const key of ["description", "flavorText", "rewards", "map", "room"]) {
+    if (e[key] === null || e[key] === undefined) e[key] = "";
+  }
+}
+
+// XP thresholds per character, 2014 DMG (Easy, Medium, Hard, Deadly), levels 1 to 20.
+const THRESHOLDS_2014: Array<[number, number, number, number]> = [
+  [25, 50, 75, 100], [50, 100, 150, 200], [75, 150, 225, 400], [125, 250, 375, 500],
+  [250, 500, 750, 1100], [300, 600, 900, 1400], [350, 750, 1100, 1700], [450, 900, 1400, 2100],
+  [550, 1100, 1600, 2400], [600, 1200, 1900, 2800], [800, 1600, 2400, 3600], [1000, 2000, 3000, 4500],
+  [1100, 2200, 3400, 5100], [1250, 2500, 3800, 5700], [1400, 2800, 4300, 6400], [1600, 3200, 4800, 7200],
+  [2000, 3900, 5900, 8800], [2100, 4200, 6300, 9500], [2400, 4900, 7300, 10900], [2800, 5700, 8500, 12700],
+];
+const MULTIPLIERS = [0.5, 1, 1.5, 2, 2.5, 3, 4, 5];
+
+/**
+ * The builder's difficulty rating, using the 2014 rules it is built on:
+ * 1 Easy, 2 Medium, 3 Hard, 4 Deadly, or null below Easy or with no monsters.
+ */
+async function rateDifficulty(context: BrowserContext, e: Json): Promise<number | null> {
+  const monsters = (e.monsters as Json[]) ?? [];
+  const party = ((e.players as Json[]) ?? []).filter((p) => p.hidden !== true);
+  if (!monsters.length || !party.length) return null;
+
+  const info = await monstersById(context, monsters.map((m) => m.id as number));
+  let xp = 0;
+  let count = 0;
+  for (const m of monsters) {
+    const q = (m.quantity as number) || 1;
+    xp += (info.get(m.id as number)?.xp ?? 0) * q;
+    count += q;
+  }
+
+  const thresholds = [0, 0, 0, 0];
+  let size = 0;
+  for (const p of party) {
+    const n = (p.count as number) || 1;
+    const level = Math.min(20, Math.max(1, (p.level as number) || 1));
+    THRESHOLDS_2014[level - 1].forEach((t, i) => (thresholds[i] += t * n));
+    size += n;
+  }
+
+  let step = count === 1 ? 1 : count === 2 ? 2 : count <= 6 ? 3 : count <= 10 ? 4 : count <= 14 ? 5 : 6;
+  if (size < 3) step += 1;
+  else if (size >= 6) step -= 1;
+  const adjusted = xp * MULTIPLIERS[Math.max(0, Math.min(MULTIPLIERS.length - 1, step))];
+
+  let rating: number | null = null;
+  thresholds.forEach((t, i) => {
+    if (adjusted >= t) rating = i + 1;
+  });
+  return rating;
+}
+
+/** Everything the builder does to an encounter before it saves it. */
+async function prepareForSave(context: BrowserContext, e: Json): Promise<void> {
+  await finishMonsters(context, e);
+  fillTextFields(e);
+  e.difficulty = await rateDifficulty(context, e);
 }
 
 /** Count creatures per monster ID, whether stored one per entry or with a quantity. */
@@ -254,10 +353,12 @@ async function summarize(context: BrowserContext, e: Json): Promise<Json> {
       quantity,
     })),
     totalXp: totalXp || undefined,
+    difficulty: ["Easy", "Medium", "Hard", "Deadly"][((e.difficulty as number) ?? 0) - 1] ?? "Trivial (2014 rules)",
     party: players.map((p) => ({ id: String(p.id), name: p.name, level: p.level, included: p.hidden !== true })),
     partySize: included.length + generic.length,
     genericCharacters: generic.length ? generic.map((g) => ({ level: g.level, count: g.count })) : undefined,
-    url: e.id ? `https://www.dndbeyond.com/encounters/${e.id}/edit` : undefined,
+    url: e.id ? `https://www.dndbeyond.com/encounters/${e.id}` : undefined,
+    editUrl: e.id ? `https://www.dndbeyond.com/encounters/${e.id}/edit` : undefined,
   };
 }
 
@@ -313,6 +414,9 @@ export async function createEncounter(context: BrowserContext, input: CreateEnco
     flavorText: "",
     monsters: applyCounts([], counts),
     groups: [],
+    rewards: "",
+    map: "",
+    room: "",
     manualEntries: [],
     players: [],
     campaign: null,
@@ -326,6 +430,7 @@ export async function createEncounter(context: BrowserContext, input: CreateEnco
   } else if (input.partyInclude) {
     throw new Error("party_include needs a campaign_id.");
   }
+  await prepareForSave(context, body);
   const created = unwrap<Json>(await ddbFetch(context, ENCOUNTERS_URL, { method: "POST", body }));
   return JSON.stringify(await summarize(context, created ?? body), null, 2);
 }
@@ -396,6 +501,7 @@ export async function updateEncounter(context: BrowserContext, input: UpdateEnco
   }
   if (input.partyInclude) players = selectParty(players, input.partyInclude);
   e.players = players;
+  await prepareForSave(context, e);
 
   const saved = unwrap<Json>(
     await ddbFetch(context, `${ENCOUNTERS_URL}/${encodeURIComponent(input.id)}`, { method: "PUT", body: e })
