@@ -21,12 +21,14 @@ export interface UpdateEncounterInput {
     id: string;
     name?: string;
     description?: string;
-    /** Monsters to add. Adding a monster already in the encounter raises its quantity. */
+    /** Monsters to add. Adding a monster already in the encounter raises its count. */
     addMonsters?: MonsterRef[];
     /** Monster IDs or names to take out entirely. */
     removeMonsters?: string[];
-    /** Set exact quantities, replacing what is there. A quantity of 0 removes the monster. */
+    /** Set exact counts, replacing what is there. A quantity of 0 removes the monster. */
     setMonsterQuantities?: MonsterRef[];
+    /** Attach the encounter to a campaign (or move it to another), loading that campaign's party. */
+    campaignId?: string;
     /** Re-read the campaign's characters into the party (all included unless partyInclude is given). */
     refreshParty?: boolean;
     /** Character names or IDs to include; everyone else in the party is left out. */

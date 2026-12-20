@@ -312,7 +312,7 @@ const monsterRef = z.object({
 
 server.tool(
   "ddb_search_monsters",
-  "Search D&D Beyond's monster list by name. Returns monster IDs, challenge rating ID, whether the monster is legacy, and whether you have access to its stat block. Use the IDs with the encounter tools.",
+  "Search D&D Beyond's monster list by name. Returns monster IDs, CR, XP, whether the monster is legacy (2014 rules), and whether you own its stat block. Use the IDs with the encounter tools.",
   { query: z.string().describe("Part of the monster's name, e.g. 'goblin'") },
   async ({ query }) => run("Monster search failed", (c) => searchMonsters(c, query))
 );
@@ -355,7 +355,7 @@ server.tool(
 
 server.tool(
   "ddb_update_encounter",
-  "Change a saved encounter: rename it, add or remove monsters, set monster quantities, or choose which party members are included.",
+  "Change a saved encounter: rename it, add or remove monsters, set monster quantities, attach it to a campaign, or choose which party members are included.",
   {
     encounter_id: z.string().describe("The encounter ID"),
     name: z.string().optional().describe("New name"),
@@ -366,6 +366,10 @@ server.tool(
       .array(monsterRef)
       .optional()
       .describe("Exact quantities to set; 0 removes the monster, and a monster not yet present is added"),
+    campaign_id: z
+      .string()
+      .optional()
+      .describe("Attach the encounter to this campaign (or move it), loading that campaign's characters as the party"),
     refresh_party: z.boolean().optional().describe("Re-read the campaign's active characters into the party"),
     party_include: z
       .array(z.string())
@@ -381,6 +385,7 @@ server.tool(
         addMonsters: a.add_monsters,
         removeMonsters: a.remove_monsters,
         setMonsterQuantities: a.set_monster_quantities,
+        campaignId: a.campaign_id,
         refreshParty: a.refresh_party,
         partyInclude: a.party_include,
       })

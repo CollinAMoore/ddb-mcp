@@ -12,6 +12,13 @@ interface CapturedRequest {
 const MAX_BODY = 4000;
 const MAX_REQUESTS = 50;
 
+/** Blank out anything that looks like a token or JWT. */
+function redact(text: string): string {
+  return text
+    .replace(/("(?:token|accessToken|access_token|refreshToken|jwt)"\s*:\s*)"[^"]*"/gi, '$1"[redacted]"')
+    .replace(/eyJ[\w-]+\.[\w-]+\.[\w-]+/g, "[redacted]");
+}
+
 let captured: CapturedRequest[] = [];
 let listener: ((req: Request) => void) | null = null;
 
@@ -30,12 +37,14 @@ export async function startCapture(context: BrowserContext, filter?: string): Pr
     const type = req.resourceType();
     if (type !== "fetch" && type !== "xhr") return;
     if (filter && !req.url().includes(filter)) return;
+    // Never record the auth service: its responses are bearer tokens.
+    if (req.url().includes("auth-service.dndbeyond.com")) return;
     if (captured.length >= MAX_REQUESTS) return;
 
     const entry: CapturedRequest = {
       method: req.method(),
       url: req.url(),
-      requestBody: req.postData()?.slice(0, MAX_BODY) ?? undefined,
+      requestBody: req.postData() ? redact(req.postData()!).slice(0, MAX_BODY) : undefined,
     };
     captured.push(entry);
 
@@ -44,7 +53,7 @@ export async function startCapture(context: BrowserContext, filter?: string): Pr
       .then(async (resp) => {
         if (!resp) return;
         entry.status = resp.status();
-        entry.responseBody = (await resp.text().catch(() => "")).slice(0, MAX_BODY);
+        entry.responseBody = redact(await resp.text().catch(() => "")).slice(0, MAX_BODY);
       })
       .catch(() => {});
   };

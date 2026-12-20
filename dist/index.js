@@ -231,7 +231,7 @@ const monsterRef = z.object({
     name: z.string().optional().describe("Exact monster name, e.g. 'Goblin'. Current (2024) versions are preferred over legacy ones."),
     quantity: z.number().int().min(0).describe("How many of this monster"),
 });
-server.tool("ddb_search_monsters", "Search D&D Beyond's monster list by name. Returns monster IDs, challenge rating ID, whether the monster is legacy, and whether you have access to its stat block. Use the IDs with the encounter tools.", { query: z.string().describe("Part of the monster's name, e.g. 'goblin'") }, async ({ query }) => run("Monster search failed", (c) => searchMonsters(c, query)));
+server.tool("ddb_search_monsters", "Search D&D Beyond's monster list by name. Returns monster IDs, CR, XP, whether the monster is legacy (2014 rules), and whether you own its stat block. Use the IDs with the encounter tools.", { query: z.string().describe("Part of the monster's name, e.g. 'goblin'") }, async ({ query }) => run("Monster search failed", (c) => searchMonsters(c, query)));
 server.tool("ddb_list_encounters", "List your saved D&D Beyond encounters (from the Encounter Builder), optionally only those in one campaign.", { campaign_id: z.string().optional().describe("Only list encounters in this campaign") }, async ({ campaign_id }) => run("Failed to list encounters", (c) => listEncounters(c, campaign_id)));
 server.tool("ddb_get_encounter", "Read one saved encounter: name, campaign, monsters with quantities, and which party members are included.", {
     encounter_id: z.string().describe("The encounter ID (from ddb_list_encounters or the encounter URL)"),
@@ -247,7 +247,7 @@ server.tool("ddb_create_encounter", "Create an encounter in the D&D Beyond Encou
         .optional()
         .describe("Character names or IDs to include in the party; other campaign characters are left out"),
 }, async ({ name, campaign_id, description, monsters, party_include }) => run("Failed to create encounter", (c) => createEncounter(c, { name, campaignId: campaign_id, description, monsters, partyInclude: party_include })));
-server.tool("ddb_update_encounter", "Change a saved encounter: rename it, add or remove monsters, set monster quantities, or choose which party members are included.", {
+server.tool("ddb_update_encounter", "Change a saved encounter: rename it, add or remove monsters, set monster quantities, attach it to a campaign, or choose which party members are included.", {
     encounter_id: z.string().describe("The encounter ID"),
     name: z.string().optional().describe("New name"),
     description: z.string().optional().describe("New notes"),
@@ -257,6 +257,10 @@ server.tool("ddb_update_encounter", "Change a saved encounter: rename it, add or
         .array(monsterRef)
         .optional()
         .describe("Exact quantities to set; 0 removes the monster, and a monster not yet present is added"),
+    campaign_id: z
+        .string()
+        .optional()
+        .describe("Attach the encounter to this campaign (or move it), loading that campaign's characters as the party"),
     refresh_party: z.boolean().optional().describe("Re-read the campaign's active characters into the party"),
     party_include: z
         .array(z.string())
@@ -269,6 +273,7 @@ server.tool("ddb_update_encounter", "Change a saved encounter: rename it, add or
     addMonsters: a.add_monsters,
     removeMonsters: a.remove_monsters,
     setMonsterQuantities: a.set_monster_quantities,
+    campaignId: a.campaign_id,
     refreshParty: a.refresh_party,
     partyInclude: a.party_include,
 })));
