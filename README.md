@@ -15,6 +15,13 @@ A [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server that gi
 | `ddb_list_library` | List all sourcebooks you own, purchased, or have shared with you. |
 | `ddb_read_book` | Read content from an owned sourcebook, optionally by chapter slug. |
 | `ddb_search` | Search for spells, monsters, items, races, classes, or feats. `items` covers magic items and mundane equipment (weapons, armor, gear); use `magic-items` or `equipment` to search just one. Legacy (5e/2014) results are flagged. |
+| `ddb_search_monsters` | Search D&D Beyond's monster list by name: IDs, CR, XP, legacy flag, and whether you own the stat block. |
+| `ddb_list_encounters` | List your saved Encounter Builder encounters, optionally for one campaign. |
+| `ddb_get_encounter` | Read an encounter: campaign, monsters with counts, party, and total XP. |
+| `ddb_create_encounter` | Create an encounter with monsters (by name or ID) and, with a campaign, that campaign's characters as the party. |
+| `ddb_update_encounter` | Rename an encounter, add, remove or recount monsters, attach a campaign, or choose which characters take part. |
+| `ddb_delete_encounter` | Permanently delete an encounter. |
+| `ddb_capture_requests` | Developer tool: record the API requests the browser page makes (tokens are never recorded). |
 | `ddb_navigate` | Navigate to any D&D Beyond URL and return its text content. |
 | `ddb_interact` | Click, fill, or screenshot the currently loaded browser page. |
 | `ddb_current_page` | Return the text content of whatever page is currently loaded. |
